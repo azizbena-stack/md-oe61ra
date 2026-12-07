@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Multicam · caméra</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100vh;padding-top:env(safe-area-inset-top);background:#0c0d0e;color:#d7d9dc;font:600 14px/1.35 "Helvetica Neue",Helvetica,Arial,sans-serif}
+.banner{text-align:center;font-size:11px;color:#f1d36b;background:#000a;padding:5px}
+.panel{max-width:460px;margin:0 auto;padding:12px;background:linear-gradient(#303133,#252628);min-height:calc(100vh - 25px);
+  border-left:12px solid #6b3d1f;border-right:12px solid #6b3d1f}
+h1{margin:0 0 10px;font-size:17px;letter-spacing:.06em}
+.lcd{background:#2b313b;border:1px solid #111;border-radius:6px;padding:8px 10px;margin-bottom:10px;font:500 14px/1.4 "Courier New",monospace;color:#b9c6dc;box-shadow:inset 0 2px 6px #0009}
+video{width:100%;border-radius:8px;background:#000;aspect-ratio:16/9;object-fit:cover;border:1px solid #111}
+.row{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin:10px 0}
+.btn{background:linear-gradient(#4a4c50,#3a3c3f);color:#d7d9dc;border:1px solid #1a1b1c;border-radius:5px;padding:10px 12px;font:700 12px Helvetica,Arial;letter-spacing:.05em}
+.btn.on{background:linear-gradient(#5c5f63,#4b4e52);color:#fff;box-shadow:inset 0 0 0 1px #9a9ea4}
+.go{display:block;width:100%;padding:16px;background:radial-gradient(circle at 40% 35%,#ff6a6a,#c8323c 50%,#6d1218);color:#fff;border:0;border-radius:10px;font:900 15px Helvetica;letter-spacing:.08em}
+input{width:100%;padding:10px;border-radius:5px;border:1px solid #111;background:#2b313b;color:#b9c6dc;font:500 15px "Courier New",monospace}
+label{font-size:11px;letter-spacing:.1em;color:#8c9096}
+.note{font-size:12px;color:#8c9096;font-weight:500}
+
+/* --- DA « course » : comme la régie --- */
+:root{--acid:#a8f03a;--gold:#ffc21a}
+html,body{background:radial-gradient(ellipse at top,#1d2a14,#0b0c0d 62%)}
+h1{font-style:italic;font-weight:900;font-size:20px;color:#fff;text-shadow:2px 2px 0 #000;text-transform:uppercase}
+video{border-radius:20px;box-shadow:0 0 0 3px #111,0 10px 30px #000a}
+.btn{border-radius:999px;font-style:italic;font-weight:900;background:#000000a0;border:1.5px solid #ffffff40;color:#fff}
+.btn.on{border-color:var(--acid);box-shadow:0 0 10px #a8f03a66}
+.go{border-radius:999px;font-style:italic}
+.lcd{border-radius:10px}
+</style>
+</head>
+<body>
+<div class="banner">Démo · maquette non officielle</div>
+<div class="panel">
+  <h1>MULTICAM · CAMÉRA</h1>
+  <div class="lcd" id="lcd">PRÊT · CHOISIS UN NOM PUIS LANCE</div>
+  <video id="v" autoplay muted playsinline></video>
+  <div class="row">
+    <button class="btn on" data-f="environment">ARRIÈRE</button>
+    <button class="btn" data-f="user">AVANT</button>
+  </div>
+  <label>NOM DE CETTE CAMÉRA</label>
+  <input id="name" value="Téléphone" maxlength="20">
+  <div class="row"><button class="go" id="go">ENVOYER À LA RÉGIE</button></div>
+  <div class="row"><button class="btn" id="rec" style="width:100%;padding:14px">● REC MAGIC (TÉLÉCOMMANDE)</button></div>
+  <p class="note" id="camNote">Laisse cette page ouverte et l'écran allumé. Le téléphone et le Mac doivent être sur le même Wi-Fi.</p>
+  <div class="row" id="backRow" hidden><a class="btn" href="index.html" style="text-decoration:none">← REVENIR À LA RÉGIE</a></div>
+</div>
+<script src="relais.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const id = 'tel-' + Math.random().toString(36).slice(2, 8);
+let facing = 'environment', stream = null, pc = null, es = null, sending = false;
+const lcd = t => $('#lcd').textContent = t;
+const RCODE = new URLSearchParams(location.search).get('relay'); // code de soirée : relais sans Mac
+let rel = null;
+const post = (to, data) => rel ? rel.send(to, data) : fetch('/signal', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({to, from: id, data})});
+const iceDone = pc => new Promise(r => { if (pc.iceGatheringState === 'complete') return r(); pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && r(); setTimeout(r, 3000); });
+
+async function openCam() {
+  stream?.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: facing, width: {ideal: 1280}, height: {ideal: 720}}, audio: false});
+  $('#v').srcObject = stream;
+  const sender = pc?.getSenders().find(s => s.track?.kind === 'video');
+  if (sender) await sender.replaceTrack(stream.getVideoTracks()[0]);
+}
+document.querySelectorAll('[data-f]').forEach(b => b.onclick = async () => {
+  facing = b.dataset.f;
+  document.querySelectorAll('[data-f]').forEach(x => x.classList.toggle('on', x === b));
+  try { await openCam(); } catch (e) { lcd('CAMÉRA INDISPONIBLE : ' + e.name); }
+});
+
+async function connect() {
+  pc?.close();
+  pc = new RTCPeerConnection(STUN);
+  stream.getTracks().forEach(t => pc.addTrack(t, stream));
+  pc.onconnectionstatechange = () => {
+    const st = pc.connectionState;
+    lcd(st === 'connected' ? '● EN DIRECT SUR LA RÉGIE' : st === 'connecting' ? 'CONNEXION…' : st === 'failed' ? 'CONNEXION PERDUE · NOUVEL ESSAI…' : st.toUpperCase());
+    if (st === 'failed') setTimeout(connect, 2000);
+  };
+  await pc.setLocalDescription(await pc.createOffer());
+  await iceDone(pc);
+  const r = await post('regie', {type: 'offer', sdp: pc.localDescription, name: $('#name').value.trim() || 'Téléphone'});
+  if (!r?.ok) lcd('RÉGIE FERMÉE · OUVRE MULTICAM SUR LE MAC');
+}
+
+$('#go').onclick = async () => {
+  if (sending) return;
+  try {
+    if (!stream) await openCam();
+    sending = true; $('#go').textContent = 'CONNECTÉ À LA RÉGIE'; lcd('CONNEXION…');
+    const onSig = async m => {
+      if (m.data.type === 'answer') await pc.setRemoteDescription(m.data.sdp);
+      if (m.data.type === 'full') lcd('RÉGIE PLEINE (6 CAMÉRAS MAX)');
+      if (m.data.type === 'regie-ready') connect(); // la régie vient de (ré)ouvrir
+    };
+    if (RCODE) { rel = await relais(RCODE, id, onSig); es = rel.es; } else { es = new EventSource('/events?id=' + id); es.onmessage = e => onSig(JSON.parse(e.data)); }
+    es.onopen = () => { if (!pc) connect(); };
+  } catch (e) { lcd('CAMÉRA REFUSÉE : ' + e.name); }
+};
+$('#rec').onclick = async () => { // ce téléphone sert aussi de télécommande
+  const r = await post('regie', {type: 'rec'}).catch(() => null);
+  lcd(r?.ok ? '● REC MAGIC ENVOYÉ À LA RÉGIE' : 'RÉGIE FERMÉE');
+};
+if (RCODE) { $('#camNote').textContent = 'Code de soirée ' + RCODE + ' : laisse cette page ouverte et l\'écran allumé. Un même Wi-Fi que la régie est le plus fiable.'; $('#backRow').hidden = location.protocol !== 'capacitor:'; }
+else if (location.hostname.endsWith('github.io')) lcd('SCANNE LE QR CODE AFFICHÉ SUR LA RÉGIE');
+navigator.wakeLock?.request('screen').catch(() => {});
+openCam().catch(() => lcd('APPUIE SUR « ENVOYER » POUR AUTORISER LA CAMÉRA'));
+</script>
+</body>
+</html>
